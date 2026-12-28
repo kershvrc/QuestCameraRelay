@@ -1,0 +1,11 @@
+/build/
+*.jks
+*.keystore
+*.apk
+*.idsig
+*.jpg
+*.jpeg
+*.bin
+local.properties
+.env
+.idea/
