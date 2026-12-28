@@ -1,0 +1,42 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'local.quest.relay'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'local.quest.relay'
+        minSdk 29
+        targetSdk 33
+        versionCode 6
+        versionName '0.6'
+    }
+
+    def localSigning = rootProject.file('signing/relay.properties')
+    if (localSigning.exists()) {
+        def credentials = new Properties()
+        localSigning.withInputStream { credentials.load(it) }
+        signingConfigs {
+            relay {
+                storeFile rootProject.file('signing/relay.jks')
+                storePassword credentials.getProperty('storePassword')
+                keyAlias credentials.getProperty('keyAlias')
+                keyPassword credentials.getProperty('keyPassword')
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+        }
+        release {
+            if (localSigning.exists()) signingConfig signingConfigs.relay
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}

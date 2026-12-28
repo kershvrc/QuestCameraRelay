@@ -14,8 +14,15 @@ public class Relay extends Service {
  public int onStartCommand(Intent i,int flags,int id){
   NotificationManager nm=getSystemService(NotificationManager.class);
   nm.createNotificationChannel(new NotificationChannel("relay","Camera relay",2));
+  int types=0;
+  for(int k=0;k<3;k++){
+   String src=i.getStringExtra("s"+k);
+   if(src!=null)types|=src.startsWith("camera:") ?
+    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA :
+    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE;
+  }
   startForeground(1,new Notification.Builder(this,"relay").setSmallIcon(android.R.drawable.ic_menu_camera)
-   .setContentTitle("Camera relay active").setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE)).build());
+   .setContentTitle("Camera relay active").setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE)).build(),android.os.Build.VERSION.SDK_INT>=30?types:android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
   if(running!=null)return START_NOT_STICKY;
   error="";
   try{
@@ -34,10 +41,13 @@ public class Relay extends Service {
  void read(Feed f,String src,int speed){
   byte[] buf=new byte[16384];
   while(f.live){
-   f.n=f.prev=0;
+   f.discard();
    try{
-    if(src.startsWith("http")){
-     HttpURLConnection c=(HttpURLConnection)new URL(src).openConnection();
+    if(src.startsWith("camera:")){
+     AndroidCamera.capture(this,src.substring(7),f);
+     return;
+    }else if(src.startsWith("http")){
+     HttpURLConnection c=(HttpURLConnection)CameraDiscovery.resolve(new URL(src)).openConnection();
      c.setConnectTimeout(4000);c.setReadTimeout(4000);
      try(InputStream in=c.getInputStream()){
       f.status="HTTP";int len;
@@ -61,6 +71,7 @@ public class Relay extends Service {
      }finally{conn.close();}
     }
    }catch(Exception e){f.status=e.toString();}
+   f.discard();
    try{Thread.sleep(1500);}catch(Exception ignored){}
   }
  }
@@ -70,5 +81,3 @@ public class Relay extends Service {
   running=null;super.onDestroy();
  }
 }
-
-

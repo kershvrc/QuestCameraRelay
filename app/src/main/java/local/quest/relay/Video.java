@@ -49,11 +49,10 @@ class Video {
     if(len<=0){Thread.sleep(10);continue;}
     bytes+=len;
     len=Packets.strip(buf,len,u.getEndpoint(0).getMaxPacketSize(),d.getVendorId()==0x303a&&d.getProductId()==0x8000);
-    if(len<0){f.n=f.prev=0;continue;}
+    if(len<0){f.discard();continue;}
     f.push(buf,len);
     if(f.count==0)f.status="USB video "+bytes+" bytes";
    }
   }finally{c.close();}
  }
 }
-

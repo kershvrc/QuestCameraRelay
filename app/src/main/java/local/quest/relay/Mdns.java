@@ -71,4 +71,3 @@ class Mdns implements Closeable {
  }
  public void close(){done=true;if(socket!=null)socket.close();}
 }
-

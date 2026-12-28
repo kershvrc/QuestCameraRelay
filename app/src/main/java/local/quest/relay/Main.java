@@ -13,8 +13,10 @@ public class Main extends Activity {
  EditText[] url=new EditText[3];
  TextView[] info=new TextView[3];
  TextView msg;
+ Hotspot hotspot;
  ArrayList<UsbDevice> devices=new ArrayList<>();
  UsbManager usb;
+ final List<String> cameraIds=new ArrayList<>();
  String key;
  Handler timer=new Handler(Looper.getMainLooper());
  SharedPreferences prefs;
@@ -62,12 +64,14 @@ public class Main extends Activity {
   LinearLayout row=new LinearLayout(this);box.addView(row);
   button(row,"Start",this::start);button(row,"Stop",()->{plan=null;queue.clear();stopService(new Intent(this,Relay.class));msg.setText("");});button(row,"Rescan",()->recreate());
   msg=label("",15);msg.setTextColor(0xffffc485);msg.setVisibility(View.GONE);
+  hotspot=new Hotspot(this);
   List<String> names=new ArrayList<>(Arrays.asList("Off","ESP32 video URL"));
-  devices.addAll(usb.getDeviceList().values());devices.sort(Comparator.comparing(UsbDevice::getDeviceName));
+  AndroidCamera.list(this,names,cameraIds);
+  if(usb!=null)devices.addAll(usb.getDeviceList().values());devices.sort(Comparator.comparing(UsbDevice::getDeviceName));
   for(UsbDevice d:devices)names.add(String.format("%s  %04x:%04x  %s",d.getProductName(),d.getVendorId(),d.getProductId(),d.getDeviceName()));
   String ip="QUEST-IP";
   try{for(NetworkInterface ni:Collections.list(NetworkInterface.getNetworkInterfaces()))
-   for(InetAddress a:Collections.list(ni.getInetAddresses()))if(a instanceof Inet4Address&&a.isSiteLocalAddress()&&(ip.equals("QUEST-IP")||ni.getName().startsWith("wlan")))ip=a.getHostAddress();
+   for(InetAddress a:Collections.list(ni.getInetAddresses()))if(a instanceof Inet4Address&&a.isSiteLocalAddress()&&(ip.equals("QUEST-IP")||ni.getName().equals("wlan0")))ip=a.getHostAddress();
   }catch(Exception ignored){}
   for(int k=0;k<3;k++){
    LinearLayout parent=box;
@@ -94,12 +98,22 @@ public class Main extends Activity {
    input[k]=select(names);
    baud[k]=select(Arrays.asList("Auto (USB video / serial)","3000000","115200","921600","2000000","1000000"));
    baud[k].setSelection(prefs.getInt("b"+k,0));
-   url[k]=new EditText(this);url[k].setHint("http://camera-ip:port/");url[k].setSingleLine();url[k].setText(prefs.getString("u"+k,""));box.addView(url[k]);
+   url[k]=new EditText(this);url[k].setHint("http://camera-ip:port/");url[k].setSingleLine();
+   String savedUrl=prefs.getString("u"+k,"").trim();
+   String defaultUrl=new String[]{"http://lefteye.local","http://righteye.local","http://mouth.local"}[k];
+   url[k].setText(savedUrl.isEmpty()?defaultUrl:savedUrl);
+   box.addView(url[k]);
+   TextView mode=label("",13);
+   mode.setVisibility(View.GONE);
    final int j=k;
    input[k].setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
     public void onNothingSelected(AdapterView<?> p){}
     public void onItemSelected(AdapterView<?> p,View v,int pos,long id){
-     baud[j].setVisibility(pos>=2?0:8);url[j].setVisibility(pos==1?0:8);
+     boolean rawCamera=pos>=2 && pos<2+cameraIds.size();
+     mode.setVisibility(pos==0?View.GONE:View.VISIBLE);
+     mode.setTextColor(rawCamera?0xffffc485:0xff71ead0);
+     mode.setText(rawCamera?"Android supplies raw pixels. This source encodes JPEG.":"Original JPEG · No re-encoding");
+     baud[j].setVisibility(pos>=2+cameraIds.size()?0:8);url[j].setVisibility(pos==1?0:8);
     }
    });
    input[k].setSelection(Math.max(0,names.indexOf(prefs.getString("s"+k,"Off"))));
@@ -110,6 +124,7 @@ public class Main extends Activity {
  void start(){
   if(Relay.running!=null||plan!=null){msg.setText("Stop the current session first.");return;}
   Intent i=new Intent(this,Relay.class).putExtra("key",key);
+  Set<String> cameras=new HashSet<>();
   queue.clear();int active=0;SharedPreferences.Editor ed=prefs.edit();
   for(int k=0;k<3;k++){
    int pos=input[k].getSelectedItemPosition();
@@ -120,37 +135,48 @@ public class Main extends Activity {
    if(pos==1){
     if(!addr.startsWith("http://")&&!addr.startsWith("https://")){msg.setText("Enter an HTTP video URL");return;}
     i.putExtra("s"+k,addr);
+   }else if(pos<2+cameraIds.size()){
+    String id=cameraIds.get(pos-2);
+    if(!cameras.add(id)){msg.setText("Select a different Android camera per feed.");return;}
+    i.putExtra("s"+k,"camera:"+id);
    }else{
-    UsbDevice d=devices.get(pos-2);
+    UsbDevice d=devices.get(pos-2-cameraIds.size());
     if(queue.contains(d)){msg.setText("Choose a different USB device per feed.");return;}
     queue.add(d);i.putExtra("s"+k,d.getDeviceName()).putExtra("b"+k,baud[k].getSelectedItemPosition()==0?0:Integer.parseInt(baud[k].getSelectedItem().toString()));
    }
   }
   if(active==0){msg.setText("Select at least one source below.");return;}
   ed.apply();
+  if(!cameras.isEmpty()&&checkSelfPermission(android.Manifest.permission.CAMERA)!=0){
+   requestPermissions(new String[]{android.Manifest.permission.CAMERA},48);return;
+  }
   for(UsbDevice d:queue)if(Video.stream(d)!=null&&checkSelfPermission("horizonos.permission.USB_CAMERA")!=0){
    requestPermissions(new String[]{"horizonos.permission.USB_CAMERA"},47);return;
   }
   queue.removeIf(d->usb.hasPermission(d));plan=i;Relay.error="";advance();
  }
  public void onRequestPermissionsResult(int code,String[] names,int[] results){
-  if(code==47&&results.length>0&&results[0]==0)start();
+  if(hotspot.permission(code,results))return;
+  if((code==47||code==48)&&results.length>0&&results[0]==0)start();
+  else if(code==48)msg.setText("Allow Camera in app permissions, then press Start.");
   else msg.setText("Allow USB camera access in headset app permissions, then press Start.");
  }
  Runnable tick=new Runnable(){
   public void run(){
    msg.setVisibility(msg.length()==0?View.GONE:View.VISIBLE);
+   hotspot.render();
    Feed[] a=Relay.running;
    if(!Relay.error.isEmpty())msg.setText(Relay.error);
    for(int k=0;k<3;k++){
     Feed f=a==null?null:a[k];
     boolean live=f!=null&&f.count>0&&System.nanoTime()-f.last<2000000000L;
     info[k].setTextColor(f==null?0xffa4b9d5:live?0xff71ead0:0xffffc485);
-    info[k].setText(f==null?"Inactive":f.status+"  •  "+f.count+" frames"+(f.count==0||System.nanoTime()-f.last>2000000000L?"  •  No recent JPEG":"  •  Live"));
+    info[k].setText(f==null?"Inactive":f.status+(live?"":" · No recent JPEG")+"\n"+f.stats());
     input[k].setEnabled(a==null);baud[k].setEnabled(a==null);url[k].setEnabled(a==null);
    }
    timer.postDelayed(this,750);
   }
  };
- public void onDestroy(){timer.removeCallbacks(tick);unregisterReceiver(receiver);super.onDestroy();}
+ public void onPause(){super.onPause();hotspot.hidePassword();}
+ public void onDestroy(){if(isFinishing()&&Relay.running==null)Hotspot.stop();timer.removeCallbacks(tick);unregisterReceiver(receiver);super.onDestroy();}
 }
